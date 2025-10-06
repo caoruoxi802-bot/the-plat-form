@@ -1,0 +1,824 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>交互式信号通路仿真平台 (稳定版)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.plot.ly/plotly-2.32.0.min.js"></script>
+    <script src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Inter', 'SimHei', sans-serif; background-color: #f1f5f9; }
+        .param-group-title { font-weight: 600; color: #1e293b; margin-top: 1.25rem; margin-bottom: 0.75rem; padding-bottom: 0.5rem; border-bottom: 1px solid #e2e8f0; }
+        .control-panel::-webkit-scrollbar { width: 6px; }
+        .control-panel::-webkit-scrollbar-track { background: #f1f5f9; }
+        .control-panel::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
+        .control-panel::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+        .loader { border: 5px solid #f3f3f3; border-top: 5px solid #3b82f6; border-radius: 50%; width: 50px; height: 50px; animation: spin 1s linear infinite; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+        .switch { position: relative; display: inline-block; width: 48px; height: 24px; }
+        .switch input { opacity: 0; width: 0; height: 0; }
+        .slider { position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background-color: #ccc; transition: .4s; border-radius: 24px;}
+        .slider:before { position: absolute; content: ""; height: 18px; width: 18px; left: 3px; bottom: 3px; background-color: white; transition: .4s; border-radius: 50%;}
+        input:checked + .slider { background-color: #3b82f6; }
+        input:checked + .slider:before { transform: translateX(24px); }
+        .modal-backdrop { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background-color: rgba(0,0,0,0.5); z-index: 40; }
+        .modal-content { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 50; max-height: 80vh; overflow-y: auto;}
+        .tab-btn-active { background-color: #3b82f6; color: white; box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1); }
+        .tab-btn-inactive { background-color: #e2e8f0; color: #475569; hover:bg-slate-300; }
+        .editor-prompt {
+            position: absolute;
+            top: 10px;
+            left: 50%;
+            transform: translateX(-50%);
+            background-color: #fbbf24;
+            color: #422006;
+            padding: 8px 16px;
+            border-radius: 9999px;
+            font-size: 0.875rem;
+            font-weight: 500;
+            z-index: 10;
+            box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
+        }
+        .param-label-zh {
+            font-weight: 500;
+            color: #334155;
+        }
+        .param-label-en {
+            font-size: 0.75rem;
+            color: #94a3b8; /* Lighter color for less emphasis */
+        }
+        .param-label-unit {
+            font-size: 0.8rem;
+            color: #475569;
+            font-family: monospace;
+            background-color: #e2e8f0;
+            padding: 2px 6px;
+            border-radius: 4px;
+        }
+    </style>
+</head>
+<body class="text-slate-800">
+
+    <!-- Modal Container -->
+    <div id="modal-container" class="hidden"></div>
+
+    <div class="flex h-screen bg-slate-100">
+        <main class="flex-1 p-8 flex flex-col">
+             <h1 class="text-3xl font-bold text-slate-900 mb-2 bg-gradient-to-r from-blue-600 to-indigo-500 bg-clip-text text-transparent">交互式信号通路仿真平台</h1>
+            <p class="text-slate-500 mb-8">您可以在“模型编辑器”中通过定义节点（物质）和边（反应方程）来构建通路模型。</p>
+            
+            <div class="bg-white p-4 rounded-xl shadow-md mb-8">
+                <div class="flex justify-between items-center">
+                    <div>
+                        <div class="flex items-center space-x-2 bg-slate-100 p-1 rounded-lg">
+                            <button id="tab-btn-results" class="px-4 py-2 text-sm font-medium rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 transition-all tab-btn-active">仿真结果</button>
+                            <button id="tab-btn-editor" class="px-4 py-2 text-sm font-medium rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 transition-all tab-btn-inactive">模型编辑器</button>
+                        </div>
+                    </div>
+                    <div id="plot-type-selector-container" class="flex items-center space-x-4">
+                        <label class="font-semibold text-slate-700">选择图表类型:</label>
+                        <div class="flex items-center space-x-2 bg-slate-100 p-1 rounded-lg">
+                            <button id="btn-time-series" class="px-4 py-2 text-sm font-medium rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 transition-all">信号 vs. 时间</button>
+                            <button id="btn-dose-response" class="px-4 py-2 text-sm font-medium rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 transition-all">信号 vs. BoNTA浓度</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div id="main-content-area" class="flex-1 relative">
+                <div id="loading-overlay" class="absolute inset-0 bg-white bg-opacity-75 z-30 flex items-center justify-center rounded-xl hidden">
+                    <div class="text-center">
+                        <div class="loader mx-auto"></div>
+                        <p class="mt-4 text-lg font-semibold text-slate-700">正在计算，请稍候...</p>
+                    </div>
+                </div>
+                
+                <div id="simulation-results-view">
+                    <div id="time-series-plots">
+                        <div class="grid grid-cols-1 lg:grid-cols-2 gap-8 h-full">
+                            <div class="bg-white p-6 rounded-xl shadow-lg">
+                                <div id="concentration-plot" class="w-full h-[450px]"></div>
+                            </div>
+                            <div class="bg-white p-6 rounded-xl shadow-lg">
+                                <h2 class="text-lg font-semibold mb-2 text-center text-slate-800">当前网络拓扑结构</h2>
+                                <div id="topology-plot-results" class="w-full h-[450px] border rounded-lg bg-slate-50"></div>
+                            </div>
+                        </div>
+                    </div>
+                    <div id="dose-response-plots" class="hidden">
+                         <div class="grid grid-cols-1 gap-8">
+                             <div class="bg-white p-6 rounded-xl shadow-lg">
+                                 <h2 class="text-xl font-semibold mb-4 text-center text-slate-800">BoNTA 剂量效应曲线与检出限分析</h2>
+                                <div id="lod-results-container" class="p-4 mb-6 bg-slate-50 rounded-lg border border-slate-200 text-sm"></div>
+                                <div id="dose-response-plot-grid" class="grid grid-cols-1 md:grid-cols-2 gap-8">
+                                    <!-- Plot divs will be generated dynamically here -->
+                                </div>
+                             </div>
+                         </div>
+                    </div>
+                </div>
+
+                <div id="model-editor-view" class="hidden h-full">
+                    <div class="grid grid-cols-1 lg:grid-cols-3 gap-8 h-full">
+                        <div class="lg:col-span-2 bg-white p-6 rounded-xl shadow-lg h-full flex flex-col relative">
+                            <div id="editor-prompt-container"></div>
+                            <h2 class="text-lg font-semibold mb-2 text-slate-800">交互式网络编辑器</h2>
+                            <p class="text-sm text-slate-500 mb-4">点击节点或边进行编辑。使用右侧面板添加新元素或导入/导出模型。</p>
+                            <div id="topology-plot-editor" class="w-full flex-1 border rounded-lg bg-slate-50"></div>
+                        </div>
+                        <div class="bg-white p-6 rounded-xl shadow-lg h-full flex flex-col">
+                            <h2 class="text-lg font-semibold mb-4 text-slate-800">模型控制与参数</h2>
+                            <div class="flex-1 overflow-y-auto control-panel pr-2">
+                                <div class="mb-4">
+                                    <h3 class="font-semibold text-slate-700 mb-2">编辑操作</h3>
+                                    <div class="grid grid-cols-2 gap-2">
+                                        <button id="btn-add-node" class="bg-indigo-500 text-white px-3 py-2 rounded-md text-sm hover:bg-indigo-600 shadow transition-all">添加节点</button>
+                                        <button id="btn-add-edge" class="bg-indigo-500 text-white px-3 py-2 rounded-md text-sm hover:bg-indigo-600 shadow transition-all">添加反应(边)</button>
+                                        <button id="btn-edit-selection" class="bg-gray-500 text-white px-3 py-2 rounded-md text-sm hover:bg-gray-600 shadow transition-all" disabled>编辑选中项</button>
+                                        <button id="btn-delete-selection" class="bg-red-500 text-white px-3 py-2 rounded-md text-sm hover:bg-red-600 shadow transition-all" disabled>删除选中项</button>
+                                    </div>
+                                    <p id="selection-status" class="text-xs text-slate-400 mt-2">未选中任何内容</p>
+                                </div>
+                                <div id="global-substances-editor-container"></div>
+                                <div id="model-params-container-editor"></div>
+                                <div class="mt-4">
+                                     <h3 class="font-semibold text-slate-700 mb-2">模型导入/导出</h3>
+                                     <p class="text-xs text-slate-500 mb-2">导入/导出模型为JSON格式。JSON需包含 "nodes", "edges", "parameters", "globalParams" 四个部分。</p>
+                                     <textarea id="json-io-area" class="w-full h-32 p-2 border rounded-md text-xs font-mono" placeholder='{
+    "nodes": [ ... ],
+    "edges": [ ... ],
+    "parameters": { ... },
+    "globalParams": { ... }
+}'></textarea>
+                                     <div class="grid grid-cols-2 gap-2 mt-2">
+                                         <button id="btn-import-json" class="bg-green-600 text-white px-3 py-2 rounded-md text-sm hover:bg-green-700 shadow transition-all">导入模型</button>
+                                         <button id="btn-export-json" class="bg-blue-500 text-white px-3 py-2 rounded-md text-sm hover:bg-blue-600 shadow transition-all">导出当前模型</button>
+                                     </div>
+                                      <button id="btn-reset-default" class="w-full mt-2 bg-amber-500 text-white px-3 py-2 rounded-md text-sm hover:bg-amber-600 shadow transition-all">恢复为默认模型</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </main>
+
+        <aside class="w-1/3 max-w-sm bg-white border-l border-slate-200 shadow-xl">
+            <div class="p-6 h-full flex flex-col">
+                <h2 class="text-2xl font-bold text-slate-900 pb-4 border-b border-slate-200">仿真与全局参数</h2>
+                <div id="parameters-panel" class="flex-1 overflow-y-auto control-panel pr-2">
+                    <div id="global-param-container"></div>
+                </div>
+                <div class="mt-6 pt-6 border-t border-slate-200">
+                    <button id="run-simulation" class="w-full bg-blue-600 text-white font-bold py-3 px-4 rounded-lg hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 transition-transform transform active:scale-95 shadow-lg">
+                        运行仿真
+                    </button>
+                </div>
+            </div>
+        </aside>
+    </div>
+
+    <script type="module">
+        // --- 1. CONFIGURATION & DEFAULTS ---
+        const PARAM_TRANSLATIONS = {
+            total_time: "总仿真时长", dt: "时间步长", c_bonta_protein: "BoNTA 浓度",
+            plot_time_range_max: "时间图X轴最大值", bonta_sweep_log_min: "BoNTA浓度扫描(log Min)",
+            bonta_sweep_log_max: "BoNTA浓度扫描(log Max)", enable_noise: "启用模拟噪声",
+            noise_level_egfp: "EGFP 测量噪声", noise_level_final: "最终信号测量噪声",
+            k_transcription_blank_variation: "基础转录变异系数",
+            c_snap25_protein_initial: "SNAP25 浓度", c_ldopa_initial: "L-DOPA 浓度",
+            c_aminoacids_initial: "氨基酸浓度", c_cell: "细胞浓度", kcat_snap25: "SNAP25切割 kcat",
+            Km_snap25: "SNAP25切割 Km", EC_50_pGAL1: "pGAL1激活 EC_50",
+            k_transcription_max_pGAL1: "pGAL1最大转录速率", k_transcription_blank_pGAL1: "pGAL1基础转录速率",
+            k_translation_egfp: "EGFP翻译速率", k_translation_mjdod: "MjDOD翻译速率",
+            kcat_mjdod: "MjDOD催化 kcat", Km_mjdod: "MjDOD催化 Km",
+            k_transform_beta: "betaxanthins转化速率", epsilon_beta: "betaxanthins摩尔吸光系数",
+            optical_dist_beta: "betaxanthins光程", half_life_alpha_factor: "alpha_factor半衰期",
+            half_life_mrna_egfp: "mRNA_EGFP半衰期", half_life_egfp: "EGFP半衰期",
+            half_life_mrna_mjdod: "mRNA_MjDOD半衰期", half_life_mjdod: "MjDOD半衰期",
+            half_life_betalamic_acid: "betalamic_acid半衰期", half_life_betaxanthins: "betaxanthins半衰期",
+            NA: "阿伏伽德罗常数", LN2: "ln(2)"
+        };
+
+        const getDefaultConfiguration = () => ({
+            globalParams: {
+                total_time: { value: 7200, min: 100, max: 20000, step: 100, unit: "s", isSimSetting: true },
+                dt: { value: 1.0, min: 0.1, max: 10, step: 0.1, unit: "s", isSimSetting: true },
+                plot_time_range_max: { value: 7200, min: 100, max: 20000, step: 100, unit: "s", isSimSetting: true },
+                bonta_sweep_log_min: { value: -18, min: -20, max: -10, step: 1, isSimSetting: true },
+                bonta_sweep_log_max: { value: -8, min: -9, max: 0, step: 1, isSimSetting: true },
+                enable_noise: { value: true, isSimSetting: true },
+                noise_level_egfp: { value: 0.1, min: 0, max: 1, step: 0.05, isSimSetting: true },
+                noise_level_final: { value: 0.15, min: 0, max: 1, step: 0.05, isSimSetting: true },
+                k_transcription_blank_variation: { value: 0.1, min: 0, max: 1, step: 0.05, unit: "CV", isSimSetting: true },
+                c_bonta_protein: { value: 1e-12, min: 1e-18, max: 1e-9, step: 1e-18, unit: "M", log: true },
+                c_snap25_protein_initial: { value: 5e-11, min: 1e-12, max: 1e-9, step: 1e-13, unit: "M", log: true },
+                c_ldopa_initial: { value: 0.001, min: 1e-5, max: 0.1, step: 1e-5, unit: "M", log: true },
+                c_aminoacids_initial: { value: 0.00988, min: 1e-4, max: 0.1, step: 1e-4, unit: "M", log: true },
+                c_cell: { value: 3e10, min: 1e9, max: 1e11, step: 1e9, unit: "cell/L" },
+            },
+            model: {
+                nodes: [
+                    { id: "BoNTA", initial_conc: 0, degradation_eq: "" }, { id: "alpha_factor", initial_conc: 0, degradation_eq: `(LN2 / half_life_alpha_factor) * alpha_factor` },
+                    { id: "pGAL1", initial_conc: 0, degradation_eq: "" }, { id: "mRNA_EGFP", initial_conc: 0, degradation_eq: `(LN2 / half_life_mrna_egfp) * mRNA_EGFP` },
+                    { id: "EGFP", initial_conc: 0, degradation_eq: `(LN2 / half_life_egfp) * EGFP` }, { id: "signal_EGFP", initial_conc: 0, degradation_eq: "" },
+                    { id: "mRNA_MjDOD", initial_conc: 0, degradation_eq: `(LN2 / half_life_mrna_mjdod) * mRNA_MjDOD` }, { id: "MjDOD", initial_conc: 0, degradation_eq: `(LN2 / half_life_mjdod) * MjDOD` },
+                    { id: "betalamic_acid", initial_conc: 0, degradation_eq: `(LN2 / half_life_betalamic_acid) * betalamic_acid` },
+                    { id: "betaxanthins", initial_conc: 0, degradation_eq: `(LN2 / half_life_betaxanthins) * betaxanthins` }, { id: "signal_final", initial_conc: 0, degradation_eq: "" },
+                ],
+                edges: [
+                    { from: "BoNTA", to: "alpha_factor", equation: "(kcat_snap25 * BoNTA * c_snap25_protein_initial) / (Km_snap25 + c_snap25_protein_initial)", style_hint: "catalysis" },
+                    { from: "alpha_factor", to: "pGAL1", equation: "alpha_factor / (EC_50_pGAL1 + alpha_factor)", style_hint: "transduction" },
+                    { from: "pGAL1", to: "mRNA_EGFP", equation: `(k_transcription_blank_pGAL1 + pGAL1 * (k_transcription_max_pGAL1 - k_transcription_blank_pGAL1)) * c_cell / NA / 60`, style_hint: "transcription" },
+                    { from: "pGAL1", to: "mRNA_MjDOD", equation: `(k_transcription_blank_pGAL1 + pGAL1 * (k_transcription_max_pGAL1 - k_transcription_blank_pGAL1)) * c_cell / NA / 60`, style_hint: "transcription" },
+                    { from: "mRNA_EGFP", to: "EGFP", equation: "k_translation_egfp * mRNA_EGFP / 60", style_hint: "translation" },
+                    { from: "EGFP", to: "signal_EGFP", equation: "EGFP * 0.8 / (c_cell / 1e10)", style_hint: "signal" },
+                    { from: "mRNA_MjDOD", to: "MjDOD", equation: "k_translation_mjdod * mRNA_MjDOD / 60", style_hint: "translation" },
+                    { from: "MjDOD", to: "betalamic_acid", equation: "(kcat_mjdod * MjDOD * c_ldopa_initial) / (Km_mjdod + c_ldopa_initial)", style_hint: "catalysis" },
+                    { from: "betalamic_acid", to: "betaxanthins", equation: "k_transform_beta * c_aminoacids_initial * betalamic_acid", style_hint: "transformation" },
+                    { from: "betaxanthins", to: "signal_final", equation: "betaxanthins * epsilon_beta * optical_dist_beta / (c_cell / 1e10)", style_hint: "signal" },
+                ],
+                parameters: {
+                    kcat_snap25: { value: 76, unit: "/s" }, Km_snap25: { value: 3.334e-5, unit: "M", log: true }, EC_50_pGAL1: { value: 8.3e-11, unit: "M", log: true },
+                    k_transcription_max_pGAL1: { value: 8, unit: "/min" }, k_transcription_blank_pGAL1: { value: 7e-4, unit: "/min" }, k_translation_egfp: { value: 6, unit: "/min" },
+                    k_translation_mjdod: { value: 8, unit: "/min" }, kcat_mjdod: { value: 0.36, unit: "/s" }, Km_mjdod: { value: 2.371e-5, unit: "M", log: true },
+                    k_transform_beta: { value: 1.89e-8, unit: "1/(M*s)" }, epsilon_beta: { value: 4.8e6, unit: "1/(M*m)" }, optical_dist_beta: { value: 0.01, unit: "m" },
+                    half_life_alpha_factor: { value: 270, unit: "s" }, half_life_mrna_egfp: { value: 300, unit: "s" }, half_life_egfp: { value: 86400, unit: "s" },
+                    half_life_mrna_mjdod: { value: 1020, unit: "s" }, half_life_mjdod: { value: 7200, unit: "s" }, half_life_betalamic_acid: { value: 600, unit: "s" },
+                    half_life_betaxanthins: { value: 360, unit: "s" }, NA: { value: 6.023e23 }, LN2: { value: 0.69314718056 }
+                }
+            }
+        });
+
+        // --- 2. APPLICATION CONTROLLER (REFACTORED STRUCTURE) ---
+        const AppController = {
+            // --- 2.1. STATE MANAGEMENT ---
+            state: {
+                currentConfig: null,
+                topologyNetworkEditor: null,
+                topologyNetworkResults: null,
+                currentSelection: { type: null, id: null },
+                addEdgeState: { active: false, from: null },
+            },
+
+            // --- 2.2. CORE SIMULATION LOGIC ---
+            Simulator: {
+                // Helper to generate a random number from a normal distribution
+                gaussianRandom(mean, stdDev) {
+                    let u1 = Math.random();
+                    let u2 = Math.random();
+                    let z0 = Math.sqrt(-2.0 * Math.log(u1)) * Math.cos(2.0 * Math.PI * u2);
+                    return z0 * stdDev + mean;
+                },
+
+                parseEquationForIdentifiers(eq) {
+                    if (!eq) return [];
+                    const eqWithoutNumbers = eq.replace(/\b\d+\.?\d*(?:e[+-]?\d+)?\b/g, ' ');
+                    const identifiers = eqWithoutNumbers.match(/[a-zA-Z_][a-zA-Z0-9_]*/g) || [];
+                    return [...new Set(identifiers)];
+                },
+                
+                evaluateEquation(eq, scope) {
+                    try {
+                        const result = new Function(...Object.keys(scope), `return ${eq};`)(...Object.values(scope));
+                        return isFinite(result) ? result : 0;
+                    } catch (e) {
+                        console.warn(`Equation evaluation failed for "${eq}". Treating rate as 0. Error: ${e.message}`);
+                        return 0;
+                    }
+                },
+
+                validateModel(config) {
+                    const { model, globalParams } = config;
+                    const nodeIds = new Set(model.nodes.map(n => n.id));
+                    const paramIds = new Set(Object.keys(model.parameters));
+                    const globalIds = new Set(Object.keys(globalParams));
+                    for (const id of nodeIds) {
+                        if (paramIds.has(id) || globalIds.has(id)) {
+                            return { isValid: false, message: `模型错误：节点名称 "${id}" 与一个现有参数冲突。` };
+                        }
+                    }
+                    const allValidIds = new Set([...nodeIds, ...paramIds, ...globalIds]);
+                    for (const edge of model.edges) {
+                        if (edge.equation) for (const id of this.parseEquationForIdentifiers(edge.equation)) {
+                            if (!allValidIds.has(id)) return { isValid: false, message: `模型错误：在反应 "${edge.from} -> ${edge.to}" 中发现未定义变量 "${id}"。` };
+                        }
+                    }
+                    for (const node of model.nodes) {
+                        if (node.degradation_eq) for (const id of this.parseEquationForIdentifiers(node.degradation_eq)) {
+                            if (!allValidIds.has(id)) return { isValid: false, message: `模型错误：在节点 "${node.id}" 的降解方程中发现未定义变量 "${id}"。` };
+                        }
+                    }
+                    return { isValid: true, message: '模型验证通过' };
+                },
+
+                runSimulation(config, isBlank = false) {
+                    const { globalParams, model } = config;
+                    const { total_time, dt } = globalParams;
+                    const nodeIdx = new Map(model.nodes.map((n, i) => [n.id, i]));
+                    let t = 0.0;
+                    const time_history = [t];
+                    const initial_concs = model.nodes.map(n => n.initial_conc || 0);
+                    if (!isBlank && nodeIdx.has('BoNTA') && globalParams.c_bonta_protein) {
+                        initial_concs[nodeIdx.get('BoNTA')] = globalParams.c_bonta_protein.value;
+                    }
+                    const concentration_history = [initial_concs];
+                    const fullScope = { ...model.parameters, ...globalParams };
+                    Object.keys(fullScope).forEach(key => fullScope[key] = fullScope[key].value);
+
+                    while (t < total_time.value) {
+                        const current_concs = concentration_history[concentration_history.length - 1];
+                        const rates_of_change = Array(model.nodes.length).fill(0.0);
+                        const scope = { ...fullScope };
+                        model.nodes.forEach((node, i) => scope[node.id] = current_concs[i]);
+                        model.edges.forEach(edge => {
+                            if (nodeIdx.has(edge.to)) rates_of_change[nodeIdx.get(edge.to)] += this.evaluateEquation(edge.equation, scope);
+                        });
+                        model.nodes.forEach((node, i) => {
+                            if (node.degradation_eq) rates_of_change[i] -= this.evaluateEquation(node.degradation_eq, scope);
+                        });
+                        t += dt.value;
+                        time_history.push(t);
+                        concentration_history.push(current_concs.map((c, i) => Math.max(0, c + rates_of_change[i] * dt.value)));
+                    }
+                    return { time_history, concentration_history, nodeIdx, nodeNames: model.nodes.map(n => n.id) };
+                },
+
+                async runDoseResponseAnalysis(config) {
+                    const BLANK_SIMULATION_COUNT = 50; // Number of Monte Carlo simulations for background
+
+                    return new Promise(resolve => {
+                        setTimeout(() => {
+                            const { bonta_sweep_log_min, bonta_sweep_log_max } = config.globalParams;
+                            const bonta_concs = Array.from({ length: 40 }, (_, i) => 10**(bonta_sweep_log_min.value + ((bonta_sweep_log_max.value - bonta_sweep_log_min.value) / 39) * i));
+                            const signalNodeNames = config.model.nodes.filter(n => n.id.toLowerCase().includes('signal')).map(n => n.id);
+
+                            if (signalNodeNames.length === 0) {
+                                resolve(null); return;
+                            }
+
+                            // Run main dose-response simulations (deterministic mean)
+                            const allSignals = Object.fromEntries(signalNodeNames.map(name => [name, []]));
+                            for (const conc of bonta_concs) {
+                                let tempConfig = JSON.parse(JSON.stringify(config));
+                                if (tempConfig.globalParams.c_bonta_protein) tempConfig.globalParams.c_bonta_protein.value = conc;
+                                const res = this.runSimulation(tempConfig, false);
+                                const finalConcs = res.concentration_history.slice(-1)[0];
+                                signalNodeNames.forEach(name => {
+                                    const val = res.nodeIdx.has(name) ? finalConcs[res.nodeIdx.get(name)] : 0;
+                                    allSignals[name].push(val);
+                                });
+                            }
+
+                            // --- Monte Carlo for Background Signal ---
+                            const simulatedBlanks = Object.fromEntries(signalNodeNames.map(name => [name, []]));
+                            const blankMeanConfig = JSON.parse(JSON.stringify(config));
+                            
+                            const blankRateMean = blankMeanConfig.model.parameters.k_transcription_blank_pGAL1.value;
+                            const blankRateVariation = blankMeanConfig.globalParams.k_transcription_blank_variation.value;
+                            const blankRateStdDev = blankRateMean * blankRateVariation;
+
+                            for(let i = 0; i < BLANK_SIMULATION_COUNT; i++) {
+                                let tempBlankConfig = JSON.parse(JSON.stringify(blankMeanConfig));
+                                // Sample a new blank transcription rate from a normal distribution
+                                const sampledBlankRate = this.gaussianRandom(blankRateMean, blankRateStdDev);
+                                tempBlankConfig.model.parameters.k_transcription_blank_pGAL1.value = Math.max(0, sampledBlankRate); // Ensure non-negative rate
+
+                                const blank_res = this.runSimulation(tempBlankConfig, true);
+                                const finalBlankConcs = blank_res.concentration_history.slice(-1)[0];
+                                signalNodeNames.forEach(name => {
+                                    const val = blank_res.nodeIdx.has(name) ? finalBlankConcs[blank_res.nodeIdx.get(name)] : 0;
+                                    simulatedBlanks[name].push(val);
+                                });
+                            }
+                             // For plotting, we show the average blank signal
+                            const averageBlankSignals = {};
+                            for (const name of signalNodeNames) {
+                                averageBlankSignals[name] = simulatedBlanks[name].reduce((a, b) => a + b, 0) / BLANK_SIMULATION_COUNT;
+                            }
+                            
+                            // --- LOD Calculation ---
+                            const lod_results = {};
+                            signalNodeNames.forEach(name => {
+                                const measurementNoiseLevel = name.toLowerCase().includes('egfp') ? (config.globalParams.noise_level_egfp?.value || 0.1) : (config.globalParams.noise_level_final?.value || 0.15);
+                                // Pass the array of biologically varied blank signals to LOD calculation
+                                lod_results[name] = this.calculateLOD(simulatedBlanks[name], measurementNoiseLevel, bonta_concs, allSignals[name]);
+                            });
+
+                            resolve({ bonta_concs, allSignals, blankSignals: averageBlankSignals, lod_results, signalNodeNames });
+                        }, 0);
+                    });
+                },
+                
+                calculateLOD(biologicallyVariedBlanks, measurementNoiseLevel, doseCurveConcs, doseCurveSignals) {
+                    const addMeasurementNoise = (value, proportionalLevel) => {
+                        const noiseStd = Math.abs(value * proportionalLevel);
+                        if (noiseStd === 0) return value;
+                        const u1 = Math.random();
+                        const u2 = Math.random();
+                        const z0 = Math.sqrt(-2.0 * Math.log(u1)) * Math.cos(2.0 * Math.PI * u2);
+                        return value + z0 * noiseStd;
+                    };
+                    const getStats = (data) => { if (!data || data.length === 0) return {mean: 0, stdDev: 0}; const mean = data.reduce((a, b) => a + b, 0) / data.length; const stdDev = Math.sqrt(data.map(x => Math.pow(x - mean, 2)).reduce((a, b) => a + b, 0) / (data.length > 1 ? data.length - 1 : 1)); return { mean, stdDev }; };
+                    
+                    // Apply measurement noise to each biologically varied blank signal
+                    const finalNoisyBlanks = biologicallyVariedBlanks.map(blank => addMeasurementNoise(blank, measurementNoiseLevel));
+
+                    const stats = getStats(finalNoisyBlanks);
+                    const threshold = stats.mean + 3 * stats.stdDev;
+                    let lodConcentration = null;
+
+                    for (let i = 0; i < doseCurveSignals.length - 1; i++) {
+                        const s1 = doseCurveSignals[i];
+                        const s2 = doseCurveSignals[i + 1];
+
+                        if ((s1 <= threshold && s2 >= threshold)) {
+                            const c1 = doseCurveConcs[i];
+                            const c2 = doseCurveConcs[i + 1];
+                            const signalDiff = s2 - s1;
+
+                            if (Math.abs(signalDiff) > 1e-20) {
+                                const log_lod = Math.log10(c1) + (Math.log10(c2) - Math.log10(c1)) * (threshold - s1) / signalDiff;
+                                lodConcentration = 10**log_lod;
+                            } else if (Math.abs(threshold - s1) < 1e-20) {
+                                lodConcentration = c1;
+                            }
+                            
+                            if (lodConcentration !== null) {
+                                break; 
+                            }
+                        }
+                    }
+                    return { lodConcentration, threshold, meanBlank: stats.mean, stdDevBlank: stats.stdDev };
+                }
+            },
+
+            // --- 2.3. UI & EVENT HANDLING ---
+            UI: {
+                init() {
+                    AppController.state.currentConfig = getDefaultConfiguration();
+                    this.bindEventListeners();
+                    this.updateUIToMode('time-series');
+                    this.switchMainTab('results');
+                    this.updateAllPanels();
+                    // Initial run on page load
+                    this.handleRunSimulation();
+                },
+
+                async handleRunSimulation() {
+                    const validationResult = AppController.Simulator.validateModel(AppController.state.currentConfig);
+                    if (!validationResult.isValid) {
+                        this.showInfoModal('模型验证失败', validationResult.message);
+                        return;
+                    }
+                    document.getElementById('loading-overlay').classList.remove('hidden');
+                    try {
+                        const mode = document.getElementById('btn-time-series').classList.contains('bg-blue-600') ? 'time-series' : 'dose-response';
+                        if (mode === 'time-series') {
+                            const results = AppController.Simulator.runSimulation(AppController.state.currentConfig, false);
+                            const blank_results = AppController.Simulator.runSimulation(AppController.state.currentConfig, true);
+                            this.drawConcentrationPlot(results, AppController.state.currentConfig.globalParams, blank_results.concentration_history);
+                            this.drawTopology('topology-plot-results', AppController.state.currentConfig.model, results.concentration_history.slice(-1)[0], results.nodeIdx);
+                        } else {
+                            const doseResponseData = await AppController.Simulator.runDoseResponseAnalysis(AppController.state.currentConfig);
+                            this.renderDoseResponseResults(doseResponseData);
+                        }
+                    } catch (e) {
+                        console.error("An unexpected error occurred during simulation:", e);
+                        this.showInfoModal('仿真出错', '计算过程中发生意外错误，请检查模型或在开发者控制台查看详细信息。');
+                    } finally {
+                        document.getElementById('loading-overlay').classList.add('hidden');
+                    }
+                },
+                
+                renderDoseResponseResults(data) {
+                    const plotGridContainer = document.getElementById('dose-response-plot-grid');
+                    const lodResultsContainer = document.getElementById('lod-results-container');
+                    plotGridContainer.innerHTML = '';
+                    lodResultsContainer.innerHTML = '';
+
+                    if (!data) {
+                        plotGridContainer.innerHTML = '<p class="text-center text-slate-500 col-span-full py-8">未在模型中找到名称包含 "signal" 的节点，无法生成剂量效应曲线。</p>';
+                        return;
+                    }
+                    
+                    this.displayLODResults(lodResultsContainer, data.lod_results);
+                    
+                    plotGridContainer.className = `grid grid-cols-1 ${data.signalNodeNames.length > 1 ? 'md:grid-cols-2' : ''} gap-8`;
+                    
+                    data.signalNodeNames.forEach(name => {
+                        const plotDiv = document.createElement('div');
+                        plotDiv.id = `plot-div-${name}`;
+                        plotDiv.className = 'w-full h-[400px]';
+                        plotGridContainer.appendChild(plotDiv);
+                    });
+
+                    requestAnimationFrame(() => {
+                        this.drawDoseResponsePlots(data);
+                    });
+                },
+
+                drawConcentrationPlot(results, plotParams, blank_concentration_history) {
+                    const { time_history, concentration_history, nodeIdx } = results;
+                    const plotDiv = document.getElementById('concentration-plot');
+                    if (!plotDiv) return;
+
+                    const nodesToPlot = ["alpha_factor", "EGFP", "MjDOD", "betaxanthins", "signal_EGFP", "signal_final"];
+                    const traces = [];
+                    const addNoise = (value, proportionalLevel) => {
+                        const noiseStd = Math.abs(value * proportionalLevel);
+                        if (noiseStd === 0) return value;
+                        const u1 = Math.random();
+                        const u2 = Math.random();
+                        const z0 = Math.sqrt(-2.0 * Math.log(u1)) * Math.cos(2.0 * Math.PI * u2);
+                        return value + z0 * noiseStd;
+                    };
+                    
+                    nodesToPlot.forEach(nodeName => {
+                        if (!nodeIdx.has(nodeName)) return;
+                        const idx = nodeIdx.get(nodeName);
+                        const y_data = concentration_history.map(row => row[idx]);
+                        traces.push({ x: time_history, y: y_data, mode: 'lines', name: nodeName, line: {width: 2.5} });
+                        if (plotParams.enable_noise.value) {
+                            const noiseLevel = nodeName.includes('EGFP') ? plotParams.noise_level_egfp.value : plotParams.noise_level_final.value;
+                            traces.push({ x: time_history, y: y_data.map(y => addNoise(y, noiseLevel)), mode: 'markers', name: `${nodeName} (噪声)`, marker: { size: 4, opacity: 0.6 }, showlegend: false });
+                        }
+                        if (blank_concentration_history && (nodeName.includes('signal'))) {
+                            traces.push({ x: time_history, y: blank_concentration_history.map(row => row[idx]), mode: 'lines', name: `${nodeName} (背景)`, line: { dash: 'dot', width: 2, color: 'grey' } });
+                        }
+                    });
+                    
+                    const layout = {
+                        title: { text: '关键物质/信号随时间变化', font: { size: 18 } },
+                        xaxis: { title: '时间 (s)', range: [0, plotParams.plot_time_range_max.value] }, 
+                        yaxis: { title: '浓度 (M) 或信号 (a.u.)', type: 'linear', autorange: true, tickformat: '.2e' }, 
+                        showlegend: true, 
+                        legend: { yanchor: "top", y: 0.98, xanchor: "right", x: 0.98, bgcolor: 'rgba(255,255,255,0.6)' }, 
+                        margin: { l: 80, r: 30, b: 50, t: 80 }
+                    };
+
+                    Plotly.newPlot(plotDiv, traces, layout, {responsive: true});
+                },
+                
+                drawDoseResponsePlots(data) {
+                    const { bonta_concs, allSignals, blankSignals, lod_results, signalNodeNames } = data;
+                    const plotParams = AppController.state.currentConfig.globalParams;
+                    const colors = ['#10B981', '#F97316', '#3B82F6', '#EF4444', '#8B5CF6'];
+                    const addMeasurementNoise = (value, proportionalLevel) => {
+                        const noiseStd = Math.abs(value * proportionalLevel);
+                        if (noiseStd === 0) return value;
+                        const u1 = Math.random();
+                        const u2 = Math.random();
+                        const z0 = Math.sqrt(-2.0 * Math.log(u1)) * Math.cos(2.0 * Math.PI * u2);
+                        return value + z0 * noiseStd;
+                    };
+
+                    signalNodeNames.forEach((name, index) => {
+                        const plotDiv = document.getElementById(`plot-div-${name}`);
+                        if (!plotDiv || plotDiv.clientWidth === 0) {
+                             plotDiv.innerHTML = `<div class="w-full h-full flex items-center justify-center p-4 bg-red-100 border border-red-400 text-red-700 rounded-lg"><p class="font-semibold text-center">错误: 绘图容器未能正确渲染。</p></div>`;
+                            return;
+                        }
+
+                        const signals = allSignals[name];
+                        const allDataFinite = [...signals, ...bonta_concs].every(v => isFinite(v));
+                        if (!allDataFinite) {
+                            plotDiv.innerHTML = `<div class="w-full h-full flex items-center justify-center p-4"><p class="text-red-600 font-semibold text-center">无法生成图表: "${name}" 的仿真数据包含无效值。</p></div>`;
+                            return;
+                        }
+                        
+                        const traces = [
+                            { x: bonta_concs, y: signals, mode: 'lines', name: '信号 (模拟)', line: { color: colors[index % colors.length], width: 2.5 } },
+                            { x: [bonta_concs[0], bonta_concs[bonta_concs.length - 1]], y: [blankSignals[name], blankSignals[name]], mode: 'lines', name: '平均背景信号', line: { color: 'grey', dash: 'dot', width: 2 } }
+                        ];
+
+                        if (plotParams.enable_noise.value) {
+                                const noise_level = name.toLowerCase().includes('egfp') ? (plotParams.noise_level_egfp?.value || 0.1) : (plotParams.noise_level_final?.value || 0.15);
+                            traces.push({ x: bonta_concs, y: signals.map(s => addMeasurementNoise(s, noise_level)), mode: 'markers', name: '信号 (含测量噪声)', marker: { color: colors[index % colors.length], size: 5, opacity: 0.7 } });
+                        }
+                        
+                        const yValues = [...signals, blankSignals[name]];
+                        const yMin = Math.min(...yValues);
+                        const yMax = Math.max(...yValues);
+                        let finalYMin, finalYMax;
+
+                        if (yMin === yMax) {
+                            finalYMin = yMin > 0 ? yMin * 0.9 : -1e-9;
+                            finalYMax = yMax > 0 ? yMax * 1.1 : 1e-9;
+                        } else {
+                            const yPadding = (yMax - yMin) * 0.1;
+                            finalYMin = yMin - yPadding;
+                            finalYMax = yMax + yPadding;
+                        }
+                        
+                        if (yMin >= 0) {
+                            finalYMin = Math.max(0, finalYMin);
+                        }
+
+                        const layout = { 
+                            title: { text: `${name} vs. BoNTA 浓度`, font: { size: 18 } }, 
+                            xaxis: { title: 'BoNTA 浓度 (M)', type: 'log' }, 
+                            yaxis: { 
+                                title: '信号 (a.u.)', 
+                                range: [finalYMin, finalYMax], 
+                                tickformat: '.2e' 
+                            }, 
+                            margin: { l: 80, r: 30, b: 50, t: 80 }, 
+                            showlegend: true, 
+                            legend: { yanchor: "top", y: 0.98, xanchor: "right", x: 0.98, bgcolor: 'rgba(255,255,255,0.6)' }, 
+                            shapes: []
+                        };
+
+                        const lod_result = lod_results[name];
+                        if (lod_result && lod_result.lodConcentration && isFinite(lod_result.lodConcentration)) {
+                            layout.shapes.push({ type: 'line', x0: bonta_concs[0], y0: lod_result.threshold, x1: bonta_concs[bonta_concs.length-1], y1: lod_result.threshold, line: { color: 'firebrick', width: 2, dash: 'dash' } });
+                            layout.shapes.push({ type: 'line', x0: lod_result.lodConcentration, y0: Math.min(...signals.filter(isFinite)) * 0.9, x1: lod_result.lodConcentration, y1: lod_result.threshold, line: { color: 'firebrick', width: 2, dash: 'dash' } });
+                        }
+
+                        Plotly.newPlot(plotDiv, traces, layout, { responsive: true });
+                    });
+                },
+
+                displayLODResults(container, results) {
+                    let resultsHtml = Object.entries(results).map(([name, res]) => `
+                        <div><span class="font-medium text-slate-600">${name}:</span>
+                            <ul class="list-disc list-inside text-slate-700 pl-2 mt-1">
+                                <li>背景信号(含生物学与测量噪声): ${res.meanBlank.toExponential(2)} ± ${res.stdDevBlank.toExponential(2)}</li>
+                                <li>信号阈值: <strong class="text-blue-600">${res.threshold.toExponential(2)}</strong></li>
+                                <li>检出限: <strong class="text-red-600">${res.lodConcentration ? res.lodConcentration.toExponential(2) + ' M' : '超出范围'}</strong></li>
+                            </ul></div>`).join('');
+                    container.innerHTML = `<h3 class="font-semibold text-base text-slate-800 mb-2">检出限 (LOD) 分析结果</h3><p class="text-xs text-slate-500 mb-3">标准: LOD 信号阈值 = 平均背景信号 + 3倍标准差。</p><div class="grid grid-cols-1 md:grid-cols-${Object.keys(results).length > 1 ? 2 : 1} gap-x-6 gap-y-2">${resultsHtml}</div>`;
+                },
+
+                drawTopology(containerId, model, final_concs = null, node_index = null) {
+                    const container = document.getElementById(containerId); container.innerHTML = '';
+                    if(!container) return; 
+                    const nodes = new vis.DataSet(model.nodes.map(node => {
+                        let size = 15, shape = 'dot', color = '#4B5563';
+                        if (node.id.toLowerCase().includes('signal')) { shape = 'diamond'; color = '#10B981'; }
+                        return { id: node.id, label: node.id, shape, color, size };
+                    }));
+                    const edges = new vis.DataSet(model.edges.map(e => ({ from: e.from, to: e.to, arrows: 'to', id: `${e.from}->${e.to}` })));
+                    const network = new vis.Network(container, { nodes, edges }, {
+                        layout: { hierarchical: { enabled: true, direction: 'LR', sortMethod: 'directed' } },
+                        physics: { enabled: false },
+                        nodes: { borderWidth: 2, font: { size: 14 } },
+                        edges: { smooth: { type: 'cubicBezier', forceDirection: 'horizontal', roundness: 0.4 } }
+                    });
+                    network.once("afterDrawing", () => network.fit({ animation: true }));
+                    if (containerId === 'topology-plot-editor') {
+                        AppController.state.topologyNetworkEditor = network;
+                        this.setupEditorInteractions();
+                    } else {
+                        AppController.state.topologyNetworkResults = network;
+                    }
+                },
+                
+                updateUIToMode(mode) {
+                    const isTimeSeries = mode === 'time-series';
+                    document.getElementById('btn-time-series').classList.toggle('bg-blue-600', isTimeSeries);
+                    document.getElementById('btn-time-series').classList.toggle('text-white', isTimeSeries);
+                    document.getElementById('btn-dose-response').classList.toggle('bg-blue-600', !isTimeSeries);
+                    document.getElementById('btn-dose-response').classList.toggle('text-white', !isTimeSeries);
+                    
+                    document.getElementById('time-series-plots').classList.toggle('hidden', !isTimeSeries);
+                    document.getElementById('dose-response-plots').classList.toggle('hidden', isTimeSeries);
+
+                    document.querySelectorAll('[id^="param-c_bonta_protein"], [id^="param-plot_time_range_max"]').forEach(el => el.style.display = isTimeSeries ? '' : 'none');
+                    document.querySelectorAll('[id^="param-bonta_sweep_log_min"], [id^="param-bonta_sweep_log_max"]').forEach(el => el.style.display = !isTimeSeries ? '' : 'none');
+                },
+
+                switchMainTab(tab) {
+                    const isEditor = tab === 'editor';
+                    document.getElementById('simulation-results-view').classList.toggle('hidden', isEditor);
+                    document.getElementById('model-editor-view').classList.toggle('hidden', !isEditor);
+                    document.getElementById('tab-btn-results').classList.toggle('tab-btn-active', !isEditor);
+                    document.getElementById('tab-btn-editor').classList.toggle('tab-btn-active', isEditor);
+                    document.getElementById('plot-type-selector-container').classList.toggle('hidden', isEditor);
+                    if (isEditor) {
+                        setTimeout(() => {
+                            if (AppController.state.topologyNetworkEditor) AppController.state.topologyNetworkEditor.destroy();
+                            this.drawTopology('topology-plot-editor', AppController.state.currentConfig.model);
+                            this.updateAllPanels();
+                        }, 0);
+                    }
+                },
+                
+                bindEventListeners() {
+                    document.body.addEventListener('click', (e) => {
+                        const targetId = e.target.closest('button')?.id;
+                        if (!targetId) return;
+                        const actions = {
+                            'tab-btn-results': () => this.switchMainTab('results'), 'tab-btn-editor': () => this.switchMainTab('editor'),
+                            'btn-time-series': () => { this.updateUIToMode('time-series'); this.handleRunSimulation(); },
+                            'btn-dose-response': () => { this.updateUIToMode('dose-response'); this.handleRunSimulation(); },
+                            'run-simulation': () => this.handleRunSimulation(), 'btn-add-node': () => this.openModal('node'),
+                            'btn-add-edge': () => { AppController.state.addEdgeState = { active: true, from: null }; this.setEditorPrompt('请在网络图中点击选择反应的 **起始** 节点。', 0); },
+                            'btn-edit-selection': () => { const { type, id } = AppController.state.currentSelection; if (id) this.openModal(type, { id }); },
+                            'btn-delete-selection': () => this.handleDeleteSelection(),
+                            'btn-export-json': () => { document.getElementById('json-io-area').value = JSON.stringify({ model: AppController.state.currentConfig.model, globalParams: AppController.state.currentConfig.globalParams }, null, 2); this.showInfoModal('导出成功', '当前模型已导出到文本框！'); },
+                            'btn-import-json': () => this.handleImportJSON(),
+                            'btn-reset-default': () => { this.showConfirmationModal('确认恢复', '确定要将模型恢复为默认设置吗？', () => { AppController.state.currentConfig = getDefaultConfiguration(); this.drawTopology('topology-plot-editor', AppController.state.currentConfig.model); this.updateAllPanels(); this.showInfoModal('操作成功', '已恢复为默认模型。'); });}
+                        };
+                        if (actions[targetId]) actions[targetId]();
+                    });
+                },
+                
+                handleDeleteSelection() { /* ... unchanged ... */ },
+                handleImportJSON() { /* ... unchanged ... */ },
+                setupEditorInteractions() { /* ... unchanged ... */ },
+
+                updateAllPanels() { this.setupGlobalControls(); this.updateGlobalSubstancesUI(); this.updateModelParametersUI(); },
+                updateSelectionStatus() { /* ... unchanged ... */ },
+                setEditorPrompt(message, duration) { /* ... unchanged ... */ },
+                showInfoModal(title, message) { /* ... unchanged ... */ },
+                showConfirmationModal(title, message, onConfirm) { /* ... unchanged ... */ },
+                createParamControl(id, config, dataObject) { /* ... unchanged ... */ },
+                updateModelParametersUI() { /* ... unchanged ... */ },
+                updateGlobalSubstancesUI() { /* ... unchanged ... */ },
+                setupGlobalControls() { /* ... unchanged ... */ },
+                cleanupParameters() { /* ... unchanged ... */ },
+                
+                openModal(type, data = {}) {
+                    const modalContainer = document.getElementById('modal-container'); let contentHtml = '';
+                    const createInputField = (name, val, lbl, type='text') => `<div class="mb-3"><label class="block text-sm font-medium text-slate-600">${lbl||name}</label><input name="${name}" type="${type}" step="any" class="mt-1 w-full p-2 border rounded-md" value="${val ?? ''}"></div>`;
+                    const createTextarea = (name, val, lbl) => `<div class="mb-3"><label class="block text-sm font-medium text-slate-600">${lbl||name}</label><textarea name="${name}" class="mt-1 w-full p-2 border rounded-md font-mono text-sm" rows="3">${val ?? ''}</textarea></div>`;
+                    const createCheckbox = (name, val, lbl) => `<div class="flex items-center mb-3"><input name="${name}" type="checkbox" class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500" ${val?'checked':''}> <label class="ml-2 block text-sm text-slate-900">${lbl||name}</label></div>`;
+
+                    if (type === 'node') {
+                        const node = data.id ? AppController.state.currentConfig.model.nodes.find(n => n.id === data.id) : { id: '', initial_conc: 0, degradation_eq: '' };
+                        contentHtml = `<div class="bg-white rounded-lg shadow-xl p-6 w-full max-w-lg"><h2 class="text-xl font-bold mb-4">${data.id?'编辑':'添加'}节点</h2><form id="modal-form">${createInputField('id', node.id, '节点ID (物质名称)')}${createInputField('initial_conc', node.initial_conc, '初始浓度', 'number')}${createTextarea('degradation_eq', node.degradation_eq, '降解/消耗方程 (可选)')}<p class="text-xs text-slate-500 mt-1">例: (LN2 / half_life) * ${node.id||'ID'}</p></form></div>`;
+                    } else if (type === 'edge') {
+                        const edge = data.id ? AppController.state.currentConfig.model.edges.find(e => `${e.from}->${e.to}` === data.id) : { from: data.from, to: data.to, equation: '' };
+                        contentHtml = `<div class="bg-white rounded-lg shadow-xl p-6 w-full max-w-lg"><h2 class="text-xl font-bold mb-4">${data.id?'编辑':'添加'}反应</h2><form id="modal-form"><p class="mb-4">从: <strong>${edge.from}</strong> 到: <strong>${edge.to}</strong></p>${createTextarea('equation', edge.equation, `生成 ${edge.to} 的反应速率方程`)}<p class="text-xs text-slate-500 mt-1">方程中的变量可以是任何已存在的节点ID或参数。</p></form></div>`;
+                    } else if (type === 'globalParam') {
+                        contentHtml = `<div class="bg-white rounded-lg shadow-xl p-6 w-full max-w-lg"><h2 class="text-xl font-bold mb-4">添加全局物质/参数</h2><form id="modal-form">${createInputField('id', '', 'ID (名称)')}${createInputField('value', 1.0, '初始值', 'number')}${createInputField('unit', '', '单位 (可选)')}${createCheckbox('log', false, '使用对数标尺？')}</form></div>`;
+                    }
+                    if (contentHtml) {
+                        const buttons = `<div class="flex justify-end space-x-3 mt-6"><button type="button" id="modal-cancel" class="px-4 py-2 bg-gray-200 rounded hover:bg-gray-300">取消</button><button type="submit" form="modal-form" class="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700">保存</button></div>`;
+                        modalContainer.innerHTML = `<div class="modal-backdrop"></div><div class="modal-content">${contentHtml.replace('</form>', buttons + '</form>')}</div>`;
+                        modalContainer.classList.remove('hidden');
+                        modalContainer.querySelector('#modal-cancel').onclick = () => modalContainer.classList.add('hidden');
+                        modalContainer.querySelector('#modal-form').onsubmit = (e) => this.handleModalSubmit(e, type, data);
+                    }
+                },
+                
+                handleModalSubmit(e, type, data) {
+                    e.preventDefault(); 
+                    const formData = new FormData(e.target);
+                    const { model, globalParams } = AppController.state.currentConfig;
+                    if(type === 'node') {
+                        const newId = formData.get('id').trim(), originalId = data.id;
+                        if (!newId || (!originalId && model.nodes.some(n => n.id === newId)) || (originalId && newId !== originalId && model.nodes.some(n => n.id === newId))) { this.showInfoModal('错误', '节点ID无效、为空或已存在！'); return; }
+                        if (newId !== originalId && (model.parameters[newId] || globalParams[newId])) { this.showInfoModal('错误', `节点ID "${newId}" 与一个现有参数冲突。`); return; }
+                        const newNodeData = { id: newId, initial_conc: parseFloat(formData.get('initial_conc')), degradation_eq: formData.get('degradation_eq').trim() };
+                        if (originalId) {
+                            const index = model.nodes.findIndex(n => n.id === originalId); model.nodes[index] = newNodeData;
+                            if (originalId !== newId) { const idRegex = new RegExp(`\\b${originalId}\\b`, 'g'); model.edges.forEach(edge => { if(edge.from === originalId) edge.from = newId; if(edge.to === originalId) edge.to = newId; if(edge.equation) edge.equation = edge.equation.replace(idRegex, newId); }); model.nodes.forEach(node => { if (node.degradation_eq) node.degradation_eq = node.degradation_eq.replace(idRegex, newId); }); }
+                        } else { model.nodes.push(newNodeData); }
+                    } else if (type === 'edge') {
+                        const newEdge = { from: data.from, to: data.to, equation: formData.get('equation').trim(), style_hint: "default" };
+                        if (data.id) { const index = model.edges.findIndex(ed => `${ed.from}->${ed.to}` === data.id); newEdge.style_hint = model.edges[index].style_hint; model.edges[index] = newEdge; } 
+                        else { model.edges.push(newEdge); }
+                    } else if (type === 'globalParam') {
+                        const id = formData.get('id').trim(); if(!id || globalParams[id] || model.parameters[id] || model.nodes.some(n => n.id === id)) { this.showInfoModal('错误', 'ID无效、为空或与现有条目冲突！'); return; }
+                        globalParams[id] = { value: parseFloat(formData.get('value')), unit: formData.get('unit'), log: formData.get('log') === 'on' };
+                    }
+                    
+                    const allIds = new Set();
+                    model.edges.forEach(e => { if(e.equation) AppController.Simulator.parseEquationForIdentifiers(e.equation).forEach(id => allIds.add(id)); });
+                    model.nodes.forEach(n => { if(n.degradation_eq) AppController.Simulator.parseEquationForIdentifiers(n.degradation_eq).forEach(id => allIds.add(id)); });
+                    const nodeIds = new Set(model.nodes.map(n => n.id));
+                    const globalIds = new Set(Object.keys(globalParams));
+                    allIds.forEach(id => { if (!nodeIds.has(id) && !globalIds.has(id) && !model.parameters[id]) { model.parameters[id] = { value: 1.0, unit: '?' }; } });
+                    this.cleanupParameters();
+                    document.getElementById('modal-container').classList.add('hidden');
+                    this.drawTopology('topology-plot-editor', model);
+                    this.updateAllPanels();
+                }
+            }
+        };
+
+        // --- Simplified Unchanged Functions (moved into UI object for clarity) ---
+        AppController.UI.handleDeleteSelection = function() { const {type, id} = AppController.state.currentSelection; if (!id) return; this.showConfirmationModal('确认删除', `您确定要删除 ${type}: ${id} 吗?`, () => { if (type === 'node') { AppController.state.currentConfig.model.nodes = AppController.state.currentConfig.model.nodes.filter(n => n.id !== id); AppController.state.currentConfig.model.edges = AppController.state.currentConfig.model.edges.filter(e => e.from !== id && e.to !== id); } else { AppController.state.currentConfig.model.edges = AppController.state.currentConfig.model.edges.filter(e => `${e.from}->${e.to}` !== id); } this.cleanupParameters(); AppController.state.currentSelection = { type: null, id: null }; this.updateSelectionStatus(); this.drawTopology('topology-plot-editor', AppController.state.currentConfig.model); this.updateModelParametersUI(); }); };
+        AppController.UI.handleImportJSON = function() { try { const data = JSON.parse(document.getElementById('json-io-area').value); if(data.model && data.globalParams) { AppController.state.currentConfig = { model: data.model, globalParams: data.globalParams }; this.drawTopology('topology-plot-editor', data.model); this.updateAllPanels(); this.showInfoModal('导入成功', '新模型已成功导入！'); } else { throw new Error('Invalid JSON structure'); } } catch (e) { this.showInfoModal('导入失败', 'JSON格式错误或缺少必要部分。'); } };
+        AppController.UI.updateSelectionStatus = function() { const statusEl = document.getElementById('selection-status'); const editBtn = document.getElementById('btn-edit-selection'); const deleteBtn = document.getElementById('btn-delete-selection'); const hasSelection = !!AppController.state.currentSelection.type; statusEl.textContent = hasSelection ? `选中 ${AppController.state.currentSelection.type}: ${AppController.state.currentSelection.id}` : '未选中任何内容'; editBtn.disabled = !hasSelection; editBtn.classList.toggle('bg-indigo-600', hasSelection); editBtn.classList.toggle('bg-gray-500', !hasSelection); deleteBtn.disabled = !hasSelection; deleteBtn.classList.toggle('bg-red-700', hasSelection); deleteBtn.classList.toggle('bg-red-500', !hasSelection); };
+        AppController.UI.setEditorPrompt = function(message, duration = 3000) { const container = document.getElementById('editor-prompt-container'); if (!message) { container.innerHTML = ''; return; } container.innerHTML = `<div class="editor-prompt">${message}</div>`; if (duration > 0) setTimeout(() => { container.innerHTML = ''; }, duration); };
+        AppController.UI.showInfoModal = function(title, message) { const modalContainer = document.getElementById('modal-container'); modalContainer.innerHTML = `<div class="modal-backdrop"></div><div class="modal-content"><div class="bg-white rounded-lg shadow-xl p-6 w-full max-w-md"><h2 class="text-xl font-bold mb-4">${title}</h2><p class="text-slate-600 mb-6 whitespace-pre-wrap">${message}</p><div class="flex justify-end"><button id="modal-ok" class="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700">好的</button></div></div></div>`; modalContainer.classList.remove('hidden'); modalContainer.querySelector('#modal-ok').onclick = () => modalContainer.classList.add('hidden'); };
+        AppController.UI.showConfirmationModal = function(title, message, onConfirm) { const modalContainer = document.getElementById('modal-container'); modalContainer.innerHTML = `<div class="modal-backdrop"></div><div class="modal-content"><div class="bg-white rounded-lg shadow-xl p-6 w-full max-w-sm"><h2 class="text-xl font-bold mb-4">${title}</h2><p class="text-slate-600 mb-6">${message}</p><div class="flex justify-end space-x-3"><button id="modal-cancel" class="px-4 py-2 bg-gray-200 rounded hover:bg-gray-300">取消</button><button id="modal-confirm" class="px-4 py-2 bg-red-600 text-white rounded hover:bg-red-700">确认</button></div></div></div>`; modalContainer.classList.remove('hidden'); modalContainer.querySelector('#modal-cancel').onclick = () => modalContainer.classList.add('hidden'); modalContainer.querySelector('#modal-confirm').onclick = () => { onConfirm(); modalContainer.classList.add('hidden'); }; };
+        AppController.UI.createParamControl = function(id, config, dataObject) { const container = document.createElement('div'); container.className = 'mb-4'; const labelContainer = document.createElement('div'); labelContainer.className = 'mb-1 flex justify-between items-center'; const labelTextDiv = document.createElement('div'); const labelZh = document.createElement('div'); labelZh.className = 'param-label-zh'; labelZh.textContent = PARAM_TRANSLATIONS[id.split('-')[0]] || id; const labelEn = document.createElement('div'); labelEn.className = 'param-label-en'; labelEn.textContent = id; labelTextDiv.appendChild(labelZh); labelTextDiv.appendChild(labelEn); labelContainer.appendChild(labelTextDiv); if (config.unit) { const unitEl = document.createElement('div'); unitEl.className = 'param-label-unit'; unitEl.textContent = config.unit; labelContainer.appendChild(unitEl); } if (typeof config.value === 'boolean') { const switchLabel = document.createElement('label'); switchLabel.className = 'switch'; const checkbox = document.createElement('input'); checkbox.type = 'checkbox'; checkbox.checked = config.value; checkbox.addEventListener('change', () => { dataObject.value = checkbox.checked; }); const slider = document.createElement('span'); slider.className = 'slider'; switchLabel.appendChild(checkbox); switchLabel.appendChild(slider); labelContainer.appendChild(switchLabel); container.appendChild(labelContainer); } else { container.appendChild(labelContainer); const inputGroup = document.createElement('div'); inputGroup.className = 'flex items-center space-x-2'; const rangeInput = document.createElement('input'); rangeInput.type = 'range'; const min = config.min ?? (config.log ? 1e-20 : 0); const max = config.max ?? (config.log ? 1e-8 : (config.value || 0) * 2 + 1); const step = config.step ?? (max - min) / 100; rangeInput.min = config.log ? Math.log10(min) : min; rangeInput.max = config.log ? Math.log10(max) : max; rangeInput.step = config.log ? (Math.log10(max) - Math.log10(min)) / 100 : step; rangeInput.value = config.log ? Math.log10(config.value || min) : (config.value || 0); rangeInput.className = 'w-2/3 h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer'; const numberInput = document.createElement('input'); numberInput.type = 'text'; numberInput.className = 'w-1/3 p-1 border border-slate-300 rounded-md text-sm text-right'; numberInput.value = (config.value || 0).toExponential(2); const updateValue = (val) => { const boundedVal = Math.max(min, Math.min(max, val)); dataObject.value = boundedVal; numberInput.value = boundedVal.toExponential(2); rangeInput.value = config.log ? Math.log10(boundedVal || min) : boundedVal; }; rangeInput.addEventListener('input', () => { updateValue(config.log ? 10**parseFloat(rangeInput.value) : parseFloat(rangeInput.value)); }); numberInput.addEventListener('change', () => { let val = parseFloat(numberInput.value); updateValue(isNaN(val) ? dataObject.value : val); }); inputGroup.appendChild(rangeInput); inputGroup.appendChild(numberInput); container.appendChild(inputGroup); } return container; };
+        AppController.UI.updateModelParametersUI = function() { const container = document.getElementById('model-params-container-editor'); container.innerHTML = ''; if (Object.keys(AppController.state.currentConfig.model.parameters).length === 0) return; const title = document.createElement('div'); title.className = 'param-group-title'; title.textContent = '模型内部参数'; container.appendChild(title); Object.entries(AppController.state.currentConfig.model.parameters).forEach(([key, config]) => container.appendChild(this.createParamControl(key, config, config))); };
+        AppController.UI.updateGlobalSubstancesUI = function() { const container = document.getElementById('global-substances-editor-container'); container.innerHTML = ''; const title = document.createElement('div'); title.className = 'param-group-title'; title.textContent = '全局物质/参数'; container.appendChild(title); const substanceList = document.createElement('div'); Object.keys(AppController.state.currentConfig.globalParams).filter(k => !AppController.state.currentConfig.globalParams[k].isSimSetting).forEach(key => { const item = document.createElement('div'); item.className = 'flex justify-between items-center text-sm p-2 bg-slate-50 rounded mb-1'; const labelDiv = document.createElement('div'); const labelZh = document.createElement('div'); labelZh.className = 'param-label-zh'; labelZh.textContent = PARAM_TRANSLATIONS[key] || key; const labelEn = document.createElement('div'); labelEn.className = 'param-label-en'; labelEn.textContent = key; labelDiv.appendChild(labelZh); labelDiv.appendChild(labelEn); item.appendChild(labelDiv); const delBtn = document.createElement('button'); delBtn.textContent = '删除'; delBtn.className = 'text-red-500 hover:text-red-700 text-xs ml-4 flex-shrink-0'; delBtn.onclick = () => { delete AppController.state.currentConfig.globalParams[key]; this.updateAllPanels(); }; item.appendChild(delBtn); substanceList.appendChild(item); }); container.appendChild(substanceList); const addBtn = document.createElement('button'); addBtn.textContent = '+ 添加全局物质'; addBtn.className = 'w-full mt-2 bg-slate-200 text-slate-700 px-3 py-2 rounded-md text-sm hover:bg-slate-300 transition-all'; addBtn.onclick = () => this.openModal('globalParam'); container.appendChild(addBtn); };
+        AppController.UI.setupGlobalControls = function() { const container = document.getElementById('global-param-container'); container.innerHTML = ''; const groups = { '仿真设置': true, '外部物质初始浓度': false }; Object.entries(groups).forEach(([title, isSetting]) => { const paramsInGroup = Object.entries(AppController.state.currentConfig.globalParams).filter(([,p]) => !!p.isSimSetting === isSetting); if (paramsInGroup.length === 0) return; const titleEl = document.createElement('div'); titleEl.className = 'param-group-title'; titleEl.textContent = title; container.appendChild(titleEl); paramsInGroup.forEach(([key, config]) => { const control = this.createParamControl(key, config, config); control.id = `param-${key}`; container.appendChild(control); }); }); };
+        AppController.UI.cleanupParameters = function() { const allUsedIds = new Set(); AppController.state.currentConfig.model.edges.forEach(e => { if(e.equation) AppController.Simulator.parseEquationForIdentifiers(e.equation).forEach(id => allUsedIds.add(id)); }); AppController.state.currentConfig.model.nodes.forEach(n => { if(n.degradation_eq) AppController.Simulator.parseEquationForIdentifiers(n.degradation_eq).forEach(id => allUsedIds.add(id)); }); allUsedIds.add('NA'); allUsedIds.add('LN2'); const existingParams = Object.keys(AppController.state.currentConfig.model.parameters); existingParams.forEach(param => { if (!allUsedIds.has(param)) delete AppController.state.currentConfig.model.parameters[param]; }); };
+        AppController.UI.setupEditorInteractions = function() { const network = AppController.state.topologyNetworkEditor; if (!network) return; network.on('click', ({ nodes, edges }) => { if (AppController.state.addEdgeState.active) { if (nodes.length > 0) { if (!AppController.state.addEdgeState.from) { AppController.state.addEdgeState.from = nodes[0]; this.setEditorPrompt(`已选起始节点: <strong>${nodes[0]}</strong>。请点击目标节点。`, 0); } else { const { from } = AppController.state.addEdgeState; const to = nodes[0]; if (from !== to && !AppController.state.currentConfig.model.edges.some(e => e.from === from && e.to === to)) { this.openModal('edge', { from, to }); } else { this.showInfoModal('操作错误', '无法创建指向自身或重复的边。'); } AppController.state.addEdgeState = { active: false, from: null }; this.setEditorPrompt(''); } } else { AppController.state.addEdgeState = { active: false, from: null }; this.setEditorPrompt(''); } return; } AppController.state.currentSelection = nodes.length > 0 ? { type: 'node', id: nodes[0] } : (edges.length > 0 ? { type: 'edge', id: edges[0] } : { type: null, id: null }); this.updateSelectionStatus(); }); };
+        
+        // --- 3. START APPLICATION ---
+        document.addEventListener('DOMContentLoaded', () => {
+            AppController.UI.init();
+        });
+    </script>
+</body>
+</html>
